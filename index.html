@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Notulen Live</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef2f3;--card:#fff;--ink:#102a33;--mute:#5b727a;--line:#d5dfe2;--bar:#0f3d4a;--rec:#d92d43;--mark:#ffe58a}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c1a20;--card:#14272f;--ink:#e6f0f2;--mute:#90a8b0;--line:#27414b;--bar:#0a2d38;--rec:#f2495d;--mark:#5c4b0c}}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font:16px/1.5 'Atkinson Hyperlegible',system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;max-width:640px;margin:auto}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;min-width:0}
+button{cursor:pointer;font-weight:700}
+:focus-visible{outline:3px solid #2aa5c0;outline-offset:2px}
+header{background:var(--bar);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 12px;border-radius:0 0 18px 18px}
+.top{display:flex;justify-content:space-between;align-items:center}
+.top button{background:none;color:#fff;border-color:#ffffff40;font-size:14px;margin-left:6px}
+#timer{font-size:46px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+#status{font-size:14px;opacity:.85}
+.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 12px}
+.meta #title{grid-column:1/-1;font-weight:700}
+main{flex:1;overflow-y:auto;padding:0 12px 12px}
+.seg{background:var(--card);border-radius:4px 14px 14px 14px;padding:8px 12px;margin-bottom:8px}
+.seg small{color:var(--mute);display:flex;justify-content:space-between;gap:8px}
+.seg p{outline:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.seg.low{border-left:5px solid #e6a700;background:var(--mark)}
+#live{font-size:21px;color:var(--mute);border:2px dashed var(--line);border-radius:14px;padding:10px 12px;display:none}
+#empty{color:var(--mute);text-align:center;padding:32px 16px}
+footer{display:flex;gap:8px;align-items:center;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+footer button{flex:1;padding:8px 4px}
+footer #rec{flex:none;width:76px;height:76px;border-radius:50%;background:var(--rec);color:#fff;border:5px solid var(--line)}
+#rec.on{animation:pulse 1.4s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 10px #d92d4340}}
+@media(prefers-reduced-motion:reduce){#rec.on{animation:none}}
+dialog{margin:auto;width:min(94vw,520px);max-height:85vh;border:0;border-radius:16px;padding:16px;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#0009}
+dialog input,dialog .full{width:100%;margin-top:8px}
+.item{display:flex;gap:8px;margin-top:8px}
+.item button:first-child{flex:1;text-align:left;font-weight:400}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:120px;background:#000d;color:#fff;padding:8px 14px;border-radius:10px;display:none;width:max-content;max-width:90vw;z-index:9}
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><strong>Notulen Live</strong><span><button id="bList">Riwayat</button><button id="bSet">Atur</button></span></div>
+  <div id="timer">00:00</div>
+  <div id="status">Siap merekam</div>
+</header>
+<div class="meta">
+  <input id="title" placeholder="Judul acara" aria-label="Judul acara">
+  <select id="type" aria-label="Jenis acara"><option>Rapat</option><option>Seminar</option><option>Ceramah</option></select>
+  <select id="lang" aria-label="Bahasa"><option value="id-ID">Indonesia</option><option value="en-US">English</option><option value="jv-ID">Jawa</option><option value="su-ID">Sunda</option></select>
+  <input id="speaker" placeholder="Nama pembicara" aria-label="Nama pembicara" style="grid-column:1/-1">
+</div>
+<main>
+  <div id="empty">Tekan Rekam, lalu dekatkan HP ke pembicara. Teks muncul di sini. Ketuk teks untuk memperbaiki yang salah. Kalimat bertanda kuning perlu dicek.</div>
+  <div id="segs"></div>
+  <div id="live" aria-live="polite"></div>
+</main>
+<footer>
+  <button id="bNew">Baru</button><button id="bCopy">Salin</button>
+  <button id="rec">Rekam</button>
+  <button id="bTxt">Unduh</button><button id="bSave">Simpan</button>
+</footer>
+<dialog id="dList"><h3>Riwayat catatan</h3><div id="list"></div><button class="full" onclick="dList.close()">Tutup</button></dialog>
+<dialog id="dSet"><h3>Pengaturan</h3>
+  <input id="url" type="url" placeholder="URL Web App (berakhiran /exec)">
+  <input id="pin" type="password" placeholder="PIN">
+  <button class="full" id="bOk">Simpan pengaturan</button>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){ toast('Penyimpanan HP penuh. Segera Simpan atau Unduh'); } }
+};
+const blank = () => ({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6), created:new Date().toISOString(), duration:0, segs:[], dirty:false});
+let note = store.get('draft') || blank();
+let rec = null, on = false, started = 0, tick, wake, interim = '';
+
+function toast(m){
+  $('toast').textContent = m; $('toast').style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').style.display = 'none', 3500);
+}
+const fmt = s => {
+  const h = Math.floor(s/3600), m = Math.floor(s%3600/60), d = x => String(x).padStart(2,'0');
+  return (h ? h+':' : '') + d(m) + ':' + d(Math.floor(s%60));
+};
+const elapsed = () => note.duration + (on ? (Date.now()-started)/1000 : 0);
+
+function draft(changed = true){
+  if (changed) note.dirty = true;
+  note.title = $('title').value; note.type = $('type').value;
+  store.set('draft', note);
+}
+function addSeg(seg){
+  const el = document.createElement('div');
+  el.className = 'seg' + (seg.c > 0 && seg.c < .75 ? ' low' : '');
+  const head = document.createElement('small'), who = document.createElement('span'), acc = document.createElement('span');
+  who.textContent = seg.t + '  ' + seg.s;
+  acc.textContent = seg.c > 0 ? 'yakin ' + Math.round(seg.c*100) + '%' : '';
+  head.append(who, acc);
+  const p = document.createElement('p');
+  p.textContent = seg.x; p.contentEditable = true;
+  p.oninput = () => { seg.x = p.textContent.replace(/\n/g,' '); draft(); };
+  el.append(head, p); $('segs').append(el);
+  $('empty').style.display = 'none';
+}
+function render(){
+  $('title').value = note.title || ''; $('type').value = note.type || 'Rapat';
+  $('segs').textContent = ''; $('empty').style.display = note.segs.length ? 'none' : 'block';
+  note.segs.forEach(addSeg);
+  $('timer').textContent = fmt(note.duration);
+}
+function commit(text, conf){
+  text = text.trim(); if (!text) return;
+  const seg = {t:fmt(elapsed()), s:$('speaker').value.replace(/[:\n]/g,' ').trim() || 'Pembicara', x:text, c:conf};
+  note.segs.push(seg); addSeg(seg);
+  note.duration = elapsed(); started = Date.now(); draft();
+}
+function showLive(t){
+  const m = document.querySelector('main'), bottom = m.scrollHeight - m.scrollTop - m.clientHeight < 160;
+  interim = t; $('live').textContent = t; $('live').style.display = t ? 'block' : 'none';
+  if (bottom) m.scrollTop = m.scrollHeight;
+}
+
+function listen(){
+  const r = rec = new SR();
+  r.lang = $('lang').value; r.interimResults = true;
+  r.continuous = !/Android/i.test(navigator.userAgent); // Android sering menggandakan teks
+  r.onresult = e => {
+    let temp = '';
+    for (let i = e.resultIndex; i < e.results.length; i++){
+      const res = e.results[i];
+      if (res.isFinal) commit(res[0].transcript, res[0].confidence);
+      else temp += res[0].transcript;
+    }
+    showLive(temp);
+  };
+  r.onstart = () => $('status').textContent = 'Mendengarkan...';
+  r.onerror = e => {
+    if (['not-allowed','service-not-allowed','audio-capture','language-not-supported'].includes(e.error)){
+      stop(); toast('Gagal merekam: ' + e.error + '. Cek izin mikrofon dan bahasa');
+    } else if (e.error === 'network') $('status').textContent = 'Internet bermasalah, mencoba lagi...';
+  };
+  r.onend = () => {
+    if (interim) { commit(interim, 0); showLive(''); }
+    if (on) setTimeout(() => { if (on && rec === r) listen(); }, 250);
+  };
+  try { r.start(); } catch(e){ stop(); toast('Mikrofon belum siap, coba lagi'); }
+}
+async function lockScreen(){ try { wake = await navigator.wakeLock.request('screen'); } catch(e){} }
+function start(){
+  if (!SR) return toast('Browser ini tidak mendukung. Pakai Google Chrome');
+  on = true; started = Date.now();
+  $('rec').textContent = 'Stop'; $('rec').className = 'on';
+  tick = setInterval(() => $('timer').textContent = fmt(elapsed()), 500);
+  lockScreen(); listen();
+}
+function stop(){
+  if (!on) return;
+  note.duration = elapsed(); on = false;
+  clearInterval(tick); if (wake) wake.release().catch(()=>{});
+  if (interim) { commit(interim, 0); showLive(''); }
+  rec.onresult = null; rec.abort();
+  $('rec').textContent = 'Rekam'; $('rec').className = ''; $('status').textContent = 'Berhenti';
+  draft();
+}
+
+async function api(action, data){
+  const cfg = store.get('cfg');
+  if (!cfg || !cfg.url) { dSet.showModal(); throw new Error('Isi URL dan PIN dulu'); }
+  // text/plain agar tidak kena blokir CORS di Apps Script
+  const res = await fetch(cfg.url, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({action, pin:cfg.pin, ...data})});
+  const out = await res.json();
+  if (!out.ok) throw new Error(out.error);
+  return out.data;
+}
+const asText = () => note.segs.filter(s => s.x.trim()).map(s => `[${s.t}] ${s.s}: ${s.x}`).join('\n');
+function parse(t){
+  const segs = [];
+  t.split('\n').forEach(line => {
+    const m = line.match(/^\[([\d:]+)\] ([^:]*): (.*)$/);
+    if (m) segs.push({t:m[1], s:m[2], x:m[3], c:0});
+  });
+  return segs;
+}
+async function save(){
+  draft(false);
+  if (!note.segs.length) return toast('Belum ada teks untuk disimpan');
+  const current = note, text = asText();
+  $('bSave').disabled = true; toast('Menyimpan...');
+  try {
+    await api('save', {note:{id:current.id, title:current.title || 'Tanpa judul', type:current.type, created:current.created, duration:Math.round(elapsed()), text}});
+    if (current === note && text === asText()) { note.dirty = false; store.set('draft', note); }
+    toast('Tersimpan di spreadsheet');
+  } catch(e){ toast('Gagal simpan: ' + e.message + '. Draf tetap ada di HP'); }
+  $('bSave').disabled = false;
+}
+function canLeave(){ return !note.dirty || !note.segs.length || confirm('Catatan ini belum disimpan. Tetap ganti?'); }
+
+async function history(){
+  const box = $('list'); box.textContent = 'Memuat...'; dList.showModal();
+  try {
+    const items = await api('list');
+    box.textContent = items.length ? '' : 'Belum ada catatan tersimpan.';
+    items.forEach(n => {
+      const row = document.createElement('div'), open = document.createElement('button'), del = document.createElement('button');
+      row.className = 'item';
+      open.textContent = `${n.title} (${n.type}), ${new Date(n.updated).toLocaleDateString('id-ID')}, ${n.words} kata`;
+      del.textContent = 'Hapus';
+      open.onclick = async () => {
+        if (on) return toast('Stop rekaman dulu');
+        if (!canLeave()) return;
+        try {
+          const d = await api('get', {id:n.id});
+          note = {id:d.id, title:d.title, type:d.type, created:d.created, duration:d.duration, segs:parse(d.text), dirty:false};
+          render(); store.set('draft', note); dList.close();
+        } catch(e){ toast(e.message); }
+      };
+      del.onclick = async () => {
+        if (!confirm('Hapus "' + n.title + '" dari spreadsheet?')) return;
+        try { await api('remove', {id:n.id}); row.remove(); if (n.id === note.id) draft(); }
+        catch(e){ toast(e.message); }
+      };
+      row.append(open, del); box.append(row);
+    });
+  } catch(e){ box.textContent = 'Gagal memuat: ' + e.message; }
+}
+
+const full = () => `${$('title').value || 'Tanpa judul'} (${$('type').value})\n\n${asText()}`;
+$('rec').onclick = () => on ? stop() : start();
+$('lang').onchange = () => { if (on) rec.abort(); };
+$('title').oninput = $('type').onchange = () => draft();
+$('bSave').onclick = save;
+$('bList').onclick = history;
+$('bNew').onclick = () => { if (on) return toast('Stop rekaman dulu'); if (canLeave()) { note = blank(); render(); draft(false); } };
+$('bCopy').onclick = () => navigator.clipboard.writeText(full()).then(() => toast('Teks disalin'), () => toast('Gagal menyalin'));
+$('bTxt').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([full()], {type:'text/plain'}));
+  a.download = ($('title').value || 'catatan').replace(/[\\/:*?"<>|]/g,'-') + '.txt';
+  a.click();
+};
+$('bSet').onclick = () => { const c = store.get('cfg') || {}; $('url').value = c.url || ''; $('pin').value = c.pin || ''; dSet.showModal(); };
+$('bOk').onclick = () => { store.set('cfg', {url:$('url').value.trim(), pin:$('pin').value}); dSet.close(); toast('Pengaturan disimpan'); };
+document.addEventListener('visibilitychange', () => { if (on && !document.hidden) lockScreen(); });
+render();
+</script>
+</body>
+</html>
